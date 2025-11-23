@@ -10,6 +10,7 @@ pub enum Config {
     Delete { id: u32 },
     MarkInProgress { id: u32 },
     MarkDone { id: u32 },
+    List { filter: Option<TaskStatus> },
 }
 
 fn next_arg(
@@ -50,6 +51,17 @@ impl Config {
                 let id = next_arg(&mut args, "Didn't get a task ID")?.parse::<u32>()?;
                 Ok(Self::MarkDone { id })
             }
+            "list" => {
+                let filter = next_arg(&mut args, "Didn't get a filter")
+                    .ok()
+                    .and_then(|filter| match filter.as_str() {
+                        "todo" => Some(TaskStatus::ToDo),
+                        "in-progress" => Some(TaskStatus::InProgress),
+                        "done" => Some(TaskStatus::Done),
+                        _ => None,
+                    });
+                Ok(Self::List { filter })
+            }
             _ => Err(format!("Invalid action: {}", action).into()),
         }
     }
@@ -84,6 +96,7 @@ pub fn run(config: Config) -> Result<(), Box<dyn Error>> {
             save_tasks(&task_list)?;
             Ok(())
         }
+        Config::List { filter } => list_tasks(&task_list, filter),
     }
 }
 
@@ -111,13 +124,23 @@ impl Task {
 }
 
 #[derive(Debug, Serialize, Deserialize, PartialEq)]
-enum TaskStatus {
+pub enum TaskStatus {
     #[serde(rename = "to-do")]
     ToDo,
     #[serde(rename = "in-progress")]
     InProgress,
     #[serde(rename = "done")]
     Done,
+}
+
+impl TaskStatus {
+    pub fn to_string(&self) -> String {
+        match self {
+            TaskStatus::ToDo => "to-do".to_string(),
+            TaskStatus::InProgress => "in-progress".to_string(),
+            TaskStatus::Done => "done".to_string(),
+        }
+    }
 }
 
 fn generate_unique_id(task_list: &Vec<Task>) -> u32 {
@@ -186,6 +209,27 @@ fn mark_done_task(id: u32, task_list: &mut Vec<Task>) -> Result<(), Box<dyn Erro
     } else {
         Err(format!("Task with ID {} not found", id).into())
     }
+}
+
+fn list_tasks(task_list: &Vec<Task>, filter: Option<TaskStatus>) -> Result<(), Box<dyn Error>> {
+    task_list
+        .iter()
+        .filter(|task| match &filter {
+            Some(status) => &task.status == status,
+            None => true,
+        })
+        .for_each(|task| {
+            println!(
+                "Task ID: {}\nDescription: {}\nStatus: {}\nCreated At: {}\nUpdated At: {}\n",
+                task.id,
+                task.description,
+                task.status.to_string(),
+                task.created_at.format("%Y-%m-%d %H:%M:%S"),
+                task.updated_at.format("%Y-%m-%d %H:%M:%S")
+            );
+        });
+
+    Ok(())
 }
 
 fn load_tasks() -> Result<Vec<Task>, Box<dyn Error>> {
