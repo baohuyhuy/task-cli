@@ -6,20 +6,22 @@ use std::io::{Seek, SeekFrom, Write};
 
 pub enum Config {
     Add { description: String },
+    Update { id: u32, description: String },
+    Delete { id: u32 },
 }
 
 fn next_arg(
     args: &mut impl Iterator<Item = String>,
     message: &'static str,
-) -> Result<String, &'static str> {
+) -> Result<String, Box<dyn Error>> {
     match args.next() {
         Some(arg) => Ok(arg),
-        None => Err(message),
+        None => Err(message.into()),
     }
 }
 
 impl Config {
-    pub fn build(mut args: impl Iterator<Item = String>) -> Result<Self, &'static str> {
+    pub fn build(mut args: impl Iterator<Item = String>) -> Result<Self, Box<dyn Error>> {
         args.next();
 
         let action = next_arg(&mut args, "Didn't get an action")?;
@@ -29,7 +31,16 @@ impl Config {
                 let description = next_arg(&mut args, "Didn't get a task description")?;
                 Ok(Self::Add { description })
             }
-            _ => Err("Invalid action"),
+            "update" => {
+                let id = next_arg(&mut args, "Didn't get a task ID")?.parse::<u32>()?;
+                let description = next_arg(&mut args, "Didn't get a task description")?;
+                Ok(Self::Update { id, description })
+            }
+            "delete" => {
+                let id = next_arg(&mut args, "Didn't get a task ID")?.parse::<u32>()?;
+                Ok(Self::Delete { id })
+            }
+            _ => Err(format!("Invalid action: {}", action).into()),
         }
     }
 }
@@ -40,6 +51,16 @@ pub fn run(config: Config) -> Result<(), Box<dyn Error>> {
     match config {
         Config::Add { description } => {
             add_task(&description, &mut task_list)?;
+            save_tasks(&task_list)?;
+            Ok(())
+        }
+        Config::Update { id, description } => {
+            update_task(id, &description, &mut task_list)?;
+            save_tasks(&task_list)?;
+            Ok(())
+        }
+        Config::Delete { id } => {
+            delete_task(id, &mut task_list)?;
             save_tasks(&task_list)?;
             Ok(())
         }
@@ -79,13 +100,48 @@ enum TaskStatus {
     Done,
 }
 
+fn generate_unique_id(task_list: &Vec<Task>) -> u32 {
+    let mut id = 1;
+    while task_list.iter().any(|task| task.id == id) {
+        id += 1;
+    }
+    id
+}
+
 fn add_task(description: &str, task_list: &mut Vec<Task>) -> Result<(), Box<dyn Error>> {
-    let id = task_list.len() as u32 + 1;
+    let id = generate_unique_id(task_list);
     let new_task = Task::new(id, description.to_string());
     task_list.push(new_task);
 
     println!("Task added successfully: (ID: {})", id);
     Ok(())
+}
+
+fn update_task(
+    id: u32,
+    description: &str,
+    task_list: &mut Vec<Task>,
+) -> Result<(), Box<dyn Error>> {
+    let task = task_list.iter_mut().find(|task| task.id == id);
+    if let Some(task) = task {
+        task.description = description.to_string();
+        task.updated_at = Local::now();
+        println!("Task updated successfully: (ID: {})", id);
+        Ok(())
+    } else {
+        Err(format!("Task with ID {} not found", id).into())
+    }
+}
+
+fn delete_task(id: u32, task_list: &mut Vec<Task>) -> Result<(), Box<dyn Error>> {
+    let index = task_list.iter().position(|task| task.id == id);
+    if let Some(index) = index {
+        task_list.remove(index);
+        println!("Task deleted successfully: (ID: {})", id);
+        Ok(())
+    } else {
+        Err(format!("Task with ID {} not found", id).into())
+    }
 }
 
 fn load_tasks() -> Result<Vec<Task>, Box<dyn Error>> {
@@ -128,5 +184,29 @@ mod tests {
         add_task(description, &mut task_list).unwrap();
         assert_eq!(task_list.len(), 1);
         assert_eq!(task_list[0].description, description);
+    }
+
+    #[test]
+    fn test_update_task() {
+        let mut task_list = Vec::new();
+        let description = "Buy groceries";
+        add_task(description, &mut task_list).unwrap();
+        let id = task_list[0].id;
+        let new_description = "Buy groceries and vegetables";
+        update_task(id, new_description, &mut task_list).unwrap();
+        assert_eq!(task_list[0].description, new_description);
+        assert!(task_list[0].updated_at > task_list[0].created_at);
+    }
+
+    #[test]
+    fn test_delete_task() {
+        let mut task_list = Vec::new();
+        add_task("Buy groceries", &mut task_list).unwrap();
+        add_task("Buy vegetables", &mut task_list).unwrap();
+        add_task("Buy fruits", &mut task_list).unwrap();
+        delete_task(task_list[0].id, &mut task_list).unwrap();
+        assert_eq!(task_list.len(), 2);
+        assert_eq!(task_list[0].description, "Buy vegetables");
+        assert_eq!(task_list[1].description, "Buy fruits");
     }
 }
