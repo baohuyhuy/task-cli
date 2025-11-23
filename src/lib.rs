@@ -8,6 +8,8 @@ pub enum Config {
     Add { description: String },
     Update { id: u32, description: String },
     Delete { id: u32 },
+    MarkInProgress { id: u32 },
+    MarkDone { id: u32 },
 }
 
 fn next_arg(
@@ -40,6 +42,14 @@ impl Config {
                 let id = next_arg(&mut args, "Didn't get a task ID")?.parse::<u32>()?;
                 Ok(Self::Delete { id })
             }
+            "mark-in-progress" => {
+                let id = next_arg(&mut args, "Didn't get a task ID")?.parse::<u32>()?;
+                Ok(Self::MarkInProgress { id })
+            }
+            "mark-done" => {
+                let id = next_arg(&mut args, "Didn't get a task ID")?.parse::<u32>()?;
+                Ok(Self::MarkDone { id })
+            }
             _ => Err(format!("Invalid action: {}", action).into()),
         }
     }
@@ -61,6 +71,16 @@ pub fn run(config: Config) -> Result<(), Box<dyn Error>> {
         }
         Config::Delete { id } => {
             delete_task(id, &mut task_list)?;
+            save_tasks(&task_list)?;
+            Ok(())
+        }
+        Config::MarkInProgress { id } => {
+            mark_in_progress_task(id, &mut task_list)?;
+            save_tasks(&task_list)?;
+            Ok(())
+        }
+        Config::MarkDone { id } => {
+            mark_done_task(id, &mut task_list)?;
             save_tasks(&task_list)?;
             Ok(())
         }
@@ -90,7 +110,7 @@ impl Task {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
 enum TaskStatus {
     #[serde(rename = "to-do")]
     ToDo,
@@ -138,6 +158,30 @@ fn delete_task(id: u32, task_list: &mut Vec<Task>) -> Result<(), Box<dyn Error>>
     if let Some(index) = index {
         task_list.remove(index);
         println!("Task deleted successfully: (ID: {})", id);
+        Ok(())
+    } else {
+        Err(format!("Task with ID {} not found", id).into())
+    }
+}
+
+fn mark_in_progress_task(id: u32, task_list: &mut Vec<Task>) -> Result<(), Box<dyn Error>> {
+    let task = task_list.iter_mut().find(|task| task.id == id);
+    if let Some(task) = task {
+        task.status = TaskStatus::InProgress;
+        task.updated_at = Local::now();
+        println!("Task marked as in progress successfully: (ID: {})", id);
+        Ok(())
+    } else {
+        Err(format!("Task with ID {} not found", id).into())
+    }
+}
+
+fn mark_done_task(id: u32, task_list: &mut Vec<Task>) -> Result<(), Box<dyn Error>> {
+    let task = task_list.iter_mut().find(|task| task.id == id);
+    if let Some(task) = task {
+        task.status = TaskStatus::Done;
+        task.updated_at = Local::now();
+        println!("Task marked as done successfully: (ID: {})", id);
         Ok(())
     } else {
         Err(format!("Task with ID {} not found", id).into())
@@ -208,5 +252,23 @@ mod tests {
         assert_eq!(task_list.len(), 2);
         assert_eq!(task_list[0].description, "Buy vegetables");
         assert_eq!(task_list[1].description, "Buy fruits");
+    }
+
+    #[test]
+    fn test_mark_in_progress_task() {
+        let mut task_list = Vec::new();
+        add_task("Buy groceries", &mut task_list).unwrap();
+        mark_in_progress_task(task_list[0].id, &mut task_list).unwrap();
+        assert_eq!(task_list[0].status, TaskStatus::InProgress);
+        assert!(task_list[0].updated_at > task_list[0].created_at);
+    }
+
+    #[test]
+    fn test_mark_done_task() {
+        let mut task_list = Vec::new();
+        add_task("Buy groceries", &mut task_list).unwrap();
+        mark_done_task(task_list[0].id, &mut task_list).unwrap();
+        assert_eq!(task_list[0].status, TaskStatus::Done);
+        assert!(task_list[0].updated_at > task_list[0].created_at);
     }
 }
